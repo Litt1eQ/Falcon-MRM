@@ -689,6 +689,72 @@ Zf(verify_raw)(const uint16_t *c0, const int16_t *s2,
 }
 
 /* see inner.h */
+void
+Zf(compute_s1)(int16_t *s1, const uint16_t *c0,
+	const int16_t *s2, const uint16_t *h, unsigned logn, uint8_t *tmp)
+{
+	size_t u, n;
+	uint16_t *tt;
+
+	n = (size_t)1 << logn;
+	tt = (uint16_t *)tmp;
+
+	for (u = 0; u < n; u ++) {
+		uint32_t w;
+
+		w = (uint32_t)s2[u];
+		w += Q & -(w >> 31);
+		tt[u] = (uint16_t)w;
+	}
+	mq_NTT(tt, logn);
+	mq_poly_montymul_ntt(tt, h, logn);
+	mq_iNTT(tt, logn);
+
+	for (u = 0; u < n; u ++) {
+		int32_t w;
+
+		w = (int32_t)mq_sub(c0[u], tt[u]);
+		w -= (int32_t)(Q & -(((Q >> 1) - (uint32_t)w) >> 31));
+		s1[u] = (int16_t)w;
+	}
+}
+
+/* see inner.h */
+void
+Zf(compute_c0)(uint16_t *c0, const int16_t *s1,
+	const int16_t *s2, const uint16_t *h, unsigned logn, uint8_t *tmp)
+{
+	size_t u, n;
+	uint16_t *tt;
+
+	n = (size_t)1 << logn;
+	tt = (uint16_t *)tmp;
+
+	for (u = 0; u < n; u ++) {
+		uint32_t w;
+
+		w = (uint32_t)s2[u];
+		w += Q & -(w >> 31);
+		tt[u] = (uint16_t)w;
+	}
+
+	memcpy(c0, h, n * sizeof *h);
+	mq_NTT(tt, logn);
+	mq_NTT(c0, logn);
+	mq_poly_tomonty(c0, logn);
+	mq_poly_montymul_ntt(tt, c0, logn);
+	mq_iNTT(tt, logn);
+
+	for (u = 0; u < n; u ++) {
+		uint32_t w;
+
+		w = (uint32_t)s1[u];
+		w += Q & -(w >> 31);
+		c0[u] = (uint16_t)mq_add(tt[u], w);
+	}
+}
+
+/* see inner.h */
 int
 Zf(compute_public)(uint16_t *h,
 	const int8_t *f, const int8_t *g, unsigned logn, uint8_t *tmp)

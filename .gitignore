@@ -9,6 +9,7 @@
 *.out
 test_falcon
 speed
+size_bench
 
 # C/C++ tooling outputs
 compile_commands.json

@@ -140,6 +140,11 @@ typedef struct {
 	size_t sig_len;
 	uint8_t *sigct;
 	size_t sigct_len;
+	uint8_t *sigmrm;
+	size_t sigmrm_len;
+	uint16_t *m1;
+	uint16_t *m1r;
+	size_t m1_len;
 } bench_context;
 
 static inline size_t
@@ -283,11 +288,54 @@ bench_verify_ct(void *ctx, unsigned long num)
 	return 0;
 }
 
+static int
+bench_sign_mrm(void *ctx, unsigned long num)
+{
+	bench_context *bc;
+
+	bc = ctx;
+	if (bc->logn < 9) {
+		return FALCON_ERR_BADARG;
+	}
+	while (num -- > 0) {
+		bc->sigmrm_len = FALCON_MRM_SIG_MAXSIZE(bc->logn);
+		CC(falcon_mrm_sign_dyn(&bc->rng,
+			bc->sigmrm, &bc->sigmrm_len,
+			bc->sk, FALCON_PRIVKEY_SIZE(bc->logn),
+			bc->m1, bc->m1_len,
+			"data", 4, bc->tmp, bc->tmp_len));
+	}
+	return 0;
+}
+
+static int
+bench_verify_mrm(void *ctx, unsigned long num)
+{
+	bench_context *bc;
+	size_t pk_len;
+
+	bc = ctx;
+	if (bc->logn < 9) {
+		return FALCON_ERR_BADARG;
+	}
+	pk_len = FALCON_PUBKEY_SIZE(bc->logn);
+	while (num -- > 0) {
+		CC(falcon_mrm_verify(
+			bc->sigmrm, bc->sigmrm_len,
+			bc->pk, pk_len,
+			"data", 4,
+			bc->m1r, bc->m1_len,
+			bc->tmp, bc->tmp_len));
+	}
+	return 0;
+}
+
 static void
 test_speed_falcon(unsigned logn, double threshold)
 {
 	bench_context bc;
-	size_t len;
+	size_t len, mrm_bits, mrm_bytes, u;
+	uint8_t *mrm_msg;
 
 	printf("%4u:", 1u << logn);
 	fflush(stdout);
@@ -311,6 +359,37 @@ test_speed_falcon(unsigned logn, double threshold)
 	bc.sig_len = 0;
 	bc.sigct = xmalloc(FALCON_SIG_CT_SIZE(logn));
 	bc.sigct_len = 0;
+	bc.sigmrm = NULL;
+	bc.sigmrm_len = 0;
+	bc.m1 = NULL;
+	bc.m1r = NULL;
+	bc.m1_len = 0;
+	if (logn >= 9) {
+		bc.sigmrm = xmalloc(FALCON_MRM_SIG_MAXSIZE(logn));
+		bc.sigmrm_len = FALCON_MRM_SIG_MAXSIZE(logn);
+		bc.m1_len = FALCON_MRM_M1_COEFFS(logn);
+		bc.m1 = xmalloc(bc.m1_len * sizeof *bc.m1);
+		bc.m1r = xmalloc(bc.m1_len * sizeof *bc.m1r);
+		mrm_bits = FALCON_MRM_ENCODED_BITS(logn);
+		mrm_bytes = (mrm_bits + 7) >> 3;
+		mrm_msg = xmalloc(mrm_bytes);
+		for (u = 0; u < mrm_bytes; u ++) {
+			mrm_msg[u] = (uint8_t)u;
+		}
+		if ((mrm_bits & 7) != 0) {
+			unsigned rm;
+
+			rm = (unsigned)(8 - (mrm_bits & 7));
+			mrm_msg[mrm_bytes - 1] &= (uint8_t)(0xFF << rm);
+		}
+		if (falcon_mrm_encode_bits(bc.m1, bc.m1_len,
+			mrm_msg, mrm_bits, logn) != 0)
+		{
+			fprintf(stderr, "MRM pre-encode failed\n");
+			exit(EXIT_FAILURE);
+		}
+		xfree(mrm_msg);
+	}
 
 	printf(" %8.2f",
 		do_bench(&bench_keygen, &bc, threshold) / 1000000.0);
@@ -336,6 +415,17 @@ test_speed_falcon(unsigned logn, double threshold)
 	printf(" %8.2f",
 		do_bench(&bench_verify_ct, &bc, threshold) / 1000.0);
 	fflush(stdout);
+	if (logn >= 9) {
+		printf(" %8.2f",
+			do_bench(&bench_sign_mrm, &bc, threshold) / 1000.0);
+		fflush(stdout);
+		printf(" %8.2f",
+			do_bench(&bench_verify_mrm, &bc, threshold) / 1000.0);
+		fflush(stdout);
+	} else {
+		printf(" %8s %8s", "-", "-");
+		fflush(stdout);
+	}
 
 	printf("\n");
 	fflush(stdout);
@@ -346,6 +436,9 @@ test_speed_falcon(unsigned logn, double threshold)
 	xfree(bc.esk);
 	xfree(bc.sig);
 	xfree(bc.sigct);
+	xfree(bc.sigmrm);
+	xfree(bc.m1);
+	xfree(bc.m1r);
 }
 
 int
@@ -371,9 +464,10 @@ main(int argc, char *argv[])
 	printf("kg = keygen, ek = expand private key, sd = sign (without expanded key)\n");
 	printf("st = sign (with expanded key), vv = verify\n");
 	printf("sdc, stc, vvc: like sd, st and vv, but with constant-time hash-to-point\n");
+	printf("mrm-sd, mrm-vv: FALCON-MRM sign and verify\n");
 	printf("keygen in milliseconds, other values in microseconds\n");
 	printf("\n");
-	printf("degree  kg(ms)   ek(us)   sd(us)  sdc(us)   st(us)  stc(us)   vv(us)  vvc(us)\n");
+	printf("degree  kg(ms)   ek(us)   sd(us)  sdc(us)   st(us)  stc(us)   vv(us)  vvc(us) mrm-sd  mrm-vv\n");
 	fflush(stdout);
 	test_speed_falcon(8, threshold);
 	test_speed_falcon(9, threshold);

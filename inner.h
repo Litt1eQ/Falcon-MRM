@@ -593,6 +593,30 @@ int Zf(verify_raw)(const uint16_t *c0, const int16_t *s2,
 	const uint16_t *h, unsigned logn, uint8_t *tmp);
 
 /*
+ * Compute:
+ *   s1 = c0 - s2*h   mod (X^n+1, q)
+ * with coefficients normalized in the [-q/2..q/2] range.
+ *
+ * c0[] and h[] contain coefficients modulo q (normal representation).
+ * tmp[] must have room for at least 2*2^logn bytes.
+ * tmp[] must have 16-bit alignment.
+ */
+void Zf(compute_s1)(int16_t *s1, const uint16_t *c0,
+	const int16_t *s2, const uint16_t *h, unsigned logn, uint8_t *tmp);
+
+/*
+ * Compute:
+ *   c0 = s1 + s2*h   mod (X^n+1, q)
+ * with c0 coefficients in the [0..q-1] range.
+ *
+ * h[] contains coefficients modulo q (normal representation).
+ * tmp[] must have room for at least 2*2^logn bytes.
+ * tmp[] must have 16-bit alignment.
+ */
+void Zf(compute_c0)(uint16_t *c0, const int16_t *s1,
+	const int16_t *s2, const uint16_t *h, unsigned logn, uint8_t *tmp);
+
+/*
  * Compute the public key h[], given the private key elements f[] and
  * g[]. This computes h = g/f mod phi mod q, where phi is the polynomial
  * modulus. This function returns 1 on success, 0 on error (an error is

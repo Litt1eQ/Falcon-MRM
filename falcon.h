@@ -386,6 +386,63 @@ extern "C" {
 #define FALCON_TMPSIZE_VERIFY(logn) \
 	((8u << (logn)) + 1)
 
+/*
+ * FALCON message-recovery mode (MRM) parameters from 2026/420.
+ * These values are defined only for Falcon-512 (logn = 9) and
+ * Falcon-1024 (logn = 10).
+ */
+#define FALCON_MRM_LAMBDA(logn) \
+	((logn) == 9 ? 19u : ((logn) == 10 ? 38u : 0u))
+
+#define FALCON_MRM_GAMMA(logn) \
+	((logn) == 9 ? 15u : ((logn) == 10 ? 24u : 0u))
+
+#define FALCON_MRM_M1_COEFFS(logn) \
+	(FALCON_MRM_LAMBDA(logn) == 0u ? 0u : \
+		((1u << (logn)) - FALCON_MRM_LAMBDA(logn) \
+			- FALCON_MRM_GAMMA(logn)))
+
+/*
+ * Encodable bit length B(k) from Section 1.4:
+ *   B(k) = 163*floor(k/12) + 27*floor((k mod 12)/2)
+ * where k = FALCON_MRM_M1_COEFFS(logn).
+ */
+#define FALCON_MRM_ENCODED_BITS(logn) \
+	(163u * (FALCON_MRM_M1_COEFFS(logn) / 12u) \
+		+ 27u * ((FALCON_MRM_M1_COEFFS(logn) % 12u) / 2u))
+
+/*
+ * Theoretical MRM signature size from the paper (Table 1):
+ * header(1) + padded s1 + padded s2.
+ *
+ * WARNING: This is a reference value only.  The actual wire format used by
+ * this implementation differs (compressed s1 with a 2-byte length prefix),
+ * so falcon_mrm_sign_dyn() can produce signatures larger than this value.
+ * DO NOT use this macro to allocate the output buffer for
+ * falcon_mrm_sign_dyn(); use FALCON_MRM_SIG_MAXSIZE instead.
+ */
+#define FALCON_MRM_SIG_SIZE(logn) \
+	(1u + 2u * (FALCON_SIG_PADDED_SIZE(logn) - 41u))
+
+/*
+ * Maximum MRM signature size produced by falcon_mrm_sign_dyn().
+ *
+ * Wire format: header(1) | s1_len(2 bytes big-endian) | compressed_s1 |
+ *              padded_s2 (fixed size: FALCON_SIG_PADDED_SIZE(logn) - 41)
+ *
+ * Always use this macro to size the output buffer passed to
+ * falcon_mrm_sign_dyn().
+ */
+#define FALCON_MRM_SIG_MAXSIZE(logn) \
+	(3u + (FALCON_SIG_COMPRESSED_MAXSIZE(logn) - 41u) \
+		+ (FALCON_SIG_PADDED_SIZE(logn) - 41u))
+
+/*
+ * Temporary sizes for MRM APIs.
+ */
+#define FALCON_TMPSIZE_MRM_SIGN(logn)   FALCON_TMPSIZE_SIGNDYN(logn)
+#define FALCON_TMPSIZE_MRM_VERIFY(logn) FALCON_TMPSIZE_VERIFY(logn)
+
 /* ==================================================================== */
 /*
  * SHAKE256.
@@ -761,6 +818,55 @@ int falcon_verify(const void *sig, size_t sig_len, int sig_type,
 	const void *pubkey, size_t pubkey_len,
 	const void *data, size_t data_len,
 	void *tmp, size_t tmp_len);
+
+/* ==================================================================== */
+/*
+ * FALCON message-recovery mode (MRM).
+ *
+ * The MRM API supports only Falcon-512 and Falcon-1024 (logn = 9, 10).
+ * Input M1 is a vector over Zq of fixed length FALCON_MRM_M1_COEFFS(logn).
+ */
+
+/*
+ * Sign (M1, M2) in MRM mode with an encoded private key.
+ *
+ * Signature format (variable-size):
+ *   - 1-byte header (0x70 + logn)
+ *   - 2-byte big-endian length of compressed s1
+ *   - compressed s1 (variable length, up to FALCON_SIG_COMPRESSED_MAXSIZE-41)
+ *   - padded s2 (fixed size: FALCON_SIG_PADDED_SIZE(logn) - 41 bytes)
+ *
+ * *sig_len must initially contain available space in sig[].
+ * Use FALCON_MRM_SIG_MAXSIZE(logn) to allocate a buffer guaranteed to be
+ * large enough; do NOT use FALCON_MRM_SIG_SIZE(logn) for this purpose.
+ * On success, *sig_len is updated to the actual signature size.
+ */
+int falcon_mrm_sign_dyn(shake256_context *rng,
+	void *sig, size_t *sig_len,
+	const void *privkey, size_t privkey_len,
+	const uint16_t *m1, size_t m1_len,
+	const void *m2, size_t m2_len,
+	void *tmp, size_t tmp_len);
+
+/*
+ * Verify an MRM signature and recover M1.
+ *
+ * On success, recovered M1 is written to m1_out[].
+ */
+int falcon_mrm_verify(const void *sig, size_t sig_len,
+	const void *pubkey, size_t pubkey_len,
+	const void *m2, size_t m2_len,
+	uint16_t *m1_out, size_t m1_out_len,
+	void *tmp, size_t tmp_len);
+
+/*
+ * Encode/decode bit strings to/from Zq vectors as in Section 1.4.
+ * msg_bit_len must match FALCON_MRM_ENCODED_BITS(logn).
+ */
+int falcon_mrm_encode_bits(uint16_t *m1, size_t m1_len,
+	const void *msg_bits, size_t msg_bit_len, unsigned logn);
+int falcon_mrm_decode_bits(void *msg_bits, size_t msg_bit_len,
+	const uint16_t *m1, size_t m1_len, unsigned logn);
 
 /*
  * Start a streamed signature verification. The provided SHAKE256 context

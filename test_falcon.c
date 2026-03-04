@@ -3814,7 +3814,10 @@ test_external_API_inner(unsigned logn, shake256_context *rng)
 {
 	int i;
 	void *pubkey, *pubkey2, *privkey, *sig, *sigpad, *sigct, *expkey;
+	void *sigmrm, *mrm_bits, *mrm_bits2;
+	uint16_t *mrm_vec, *mrm_vec2;
 	size_t pubkey_len, privkey_len, sig_len, sigpad_len, sigct_len;
+	size_t sigmrm_len, mrm_bits_len, mrm_bits_bytes, mrm_k;
 	size_t expkey_len;
 	uint8_t *tmpkg, *tmpmp, *tmpsd, *tmpst, *tmpvv, *tmpek;
 	size_t tmpkg_len, tmpmp_len, tmpsd_len, tmpst_len, tmpvv_len, tmpek_len;
@@ -3828,6 +3831,10 @@ test_external_API_inner(unsigned logn, shake256_context *rng)
 	sigpad_len = FALCON_SIG_PADDED_SIZE(logn);
 	sigct_len = FALCON_SIG_CT_SIZE(logn);
 	expkey_len = FALCON_EXPANDEDKEY_SIZE(logn);
+	sigmrm_len = (logn >= 9) ? FALCON_MRM_SIG_MAXSIZE(logn) : 0;
+	mrm_bits_len = (logn >= 9) ? FALCON_MRM_ENCODED_BITS(logn) : 0;
+	mrm_bits_bytes = (mrm_bits_len + 7) >> 3;
+	mrm_k = (logn >= 9) ? FALCON_MRM_M1_COEFFS(logn) : 0;
 
 	pubkey = xmalloc(pubkey_len);
 	pubkey2 = xmalloc(pubkey_len);
@@ -3836,6 +3843,11 @@ test_external_API_inner(unsigned logn, shake256_context *rng)
 	sigpad = xmalloc(sig_len);
 	sigct = xmalloc(sigct_len);
 	expkey = xmalloc(expkey_len);
+	sigmrm = xmalloc(sigmrm_len);
+	mrm_bits = xmalloc(mrm_bits_bytes);
+	mrm_bits2 = xmalloc(mrm_bits_bytes);
+	mrm_vec = xmalloc(mrm_k * sizeof *mrm_vec);
+	mrm_vec2 = xmalloc(mrm_k * sizeof *mrm_vec2);
 
 	tmpkg_len = FALCON_TMPSIZE_KEYGEN(logn);
 	tmpmp_len = FALCON_TMPSIZE_MAKEPUB(logn);
@@ -4056,6 +4068,69 @@ test_external_API_inner(unsigned logn, shake256_context *rng)
 			}
 		}
 
+		if (logn >= 9) {
+			size_t u;
+			size_t cur_len;
+
+			shake256_extract(rng, mrm_bits, mrm_bits_bytes);
+			if ((mrm_bits_len & 7) != 0) {
+				unsigned rm;
+
+				rm = (unsigned)(8 - (mrm_bits_len & 7));
+				((uint8_t *)mrm_bits)[mrm_bits_bytes - 1] &=
+					(uint8_t)(0xFF << rm);
+			}
+			r = falcon_mrm_encode_bits(mrm_vec, mrm_k,
+				mrm_bits, mrm_bits_len, logn);
+			if (r != 0) {
+				fprintf(stderr, "mrm_encode_bits failed: %d\n", r);
+				exit(EXIT_FAILURE);
+			}
+
+			cur_len = sigmrm_len;
+			r = falcon_mrm_sign_dyn(rng, sigmrm, &cur_len,
+				privkey, privkey_len,
+				mrm_vec, mrm_k, "data1", 5, tmpsd, tmpsd_len);
+			if (r != 0) {
+				fprintf(stderr, "mrm_sign_dyn failed: %d\n", r);
+				exit(EXIT_FAILURE);
+			}
+			if (cur_len > sigmrm_len) {
+				fprintf(stderr, "mrm_sign_dyn oversized output\n");
+				exit(EXIT_FAILURE);
+			}
+			r = falcon_mrm_verify(sigmrm, cur_len,
+				pubkey, pubkey_len, "data1", 5,
+				mrm_vec2, mrm_k, tmpvv, tmpvv_len);
+			if (r != 0) {
+				fprintf(stderr, "mrm_verify failed: %d\n", r);
+				exit(EXIT_FAILURE);
+			}
+			check_eq(mrm_vec, mrm_vec2, mrm_k * sizeof *mrm_vec,
+				"mrm recovered vector");
+			r = falcon_mrm_decode_bits(mrm_bits2, mrm_bits_len,
+				mrm_vec2, mrm_k, logn);
+			if (r != 0) {
+				fprintf(stderr, "mrm_decode_bits failed: %d\n", r);
+				exit(EXIT_FAILURE);
+			}
+			for (u = 0; u < mrm_bits_bytes; u ++) {
+				if (((uint8_t *)mrm_bits)[u]
+					!= ((uint8_t *)mrm_bits2)[u])
+				{
+					fprintf(stderr, "mrm bits mismatch\n");
+					exit(EXIT_FAILURE);
+				}
+			}
+			r = falcon_mrm_verify(sigmrm, cur_len,
+				pubkey, pubkey_len, "data2", 5,
+				mrm_vec2, mrm_k, tmpvv, tmpvv_len);
+			if (r != FALCON_ERR_BADSIG) {
+				fprintf(stderr, "wrong mrm verify err: %d\n", r);
+				exit(EXIT_FAILURE);
+			}
+		}
+
 		printf(".");
 		fflush(stdout);
 	}
@@ -4067,6 +4142,11 @@ test_external_API_inner(unsigned logn, shake256_context *rng)
 	xfree(sigpad);
 	xfree(sigct);
 	xfree(expkey);
+	xfree(sigmrm);
+	xfree(mrm_bits);
+	xfree(mrm_bits2);
+	xfree(mrm_vec);
+	xfree(mrm_vec2);
 	xfree(tmpkg);
 	xfree(tmpmp);
 	xfree(tmpsd);
