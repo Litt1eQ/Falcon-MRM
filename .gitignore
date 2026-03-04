@@ -1,0 +1,25 @@
+# Build artifacts
+*.o
+*.obj
+*.a
+*.so
+*.dylib
+*.dll
+*.exe
+*.out
+test_falcon
+speed
+
+# C/C++ tooling outputs
+compile_commands.json
+
+# Editor and IDE artifacts
+.vscode/
+.idea/
+*.iml
+*.swp
+*.swo
+*~
+
+# OS artifacts
+.DS_Store
